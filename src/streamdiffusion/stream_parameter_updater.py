@@ -854,6 +854,8 @@ class StreamParameterUpdater(OrchestratorUser):
             self.stream.batch_size = self.stream.frame_bff_size
 
         if self.stream.denoising_steps_num > 1:
+            # Zeros decode to a flat brown frame: fill from the next real frame.
+            self.stream._prime_latent_buffer = True
             self.stream.x_t_latent_buffer = torch.zeros(
                 (
                     (self.stream.denoising_steps_num - 1) * self.stream.frame_bff_size,

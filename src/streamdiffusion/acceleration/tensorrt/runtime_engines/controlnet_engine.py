@@ -23,6 +23,7 @@ class ControlNetModelEngine:
         
         self.engine.load()
         self.engine.activate()
+        self._scale_input = self._find_scale_input()
         
         self._input_names = None
         self._output_names = None
@@ -48,6 +49,37 @@ class ControlNetModelEngine:
         
         self._shape_cache = {}
     
+    def _find_scale_input(self) -> Optional[str]:
+        """Engine input that takes conditioning_scale.
+
+        SD1.5/SD2.1 engines exported before the scale input was named have it
+        as an unnamed scalar (e.g. onnx::Cast_4). Engine.infer drops inputs the
+        engine does not have, so feeding "conditioning_scale" to such an engine
+        leaves the scale buffer uninitialized and the residuals NaN/inf.
+        """
+        import tensorrt as trt
+
+        trt_engine = self.engine.engine
+        scalars = []
+        for index in range(trt_engine.num_io_tensors):
+            name = trt_engine.get_tensor_name(index)
+            if trt_engine.get_tensor_mode(name) != trt.TensorIOMode.INPUT:
+                continue
+            if name == "conditioning_scale":
+                return name
+            if len(trt_engine.get_tensor_shape(name)) == 0:
+                scalars.append(name)
+        if len(scalars) == 1:
+            logger.warning(
+                "ControlNetModelEngine: %s has no conditioning_scale input; feeding the scale to %s. "
+                "Rebuild the engine to name it.", self.engine.engine_path, scalars[0]
+            )
+            return scalars[0]
+        raise RuntimeError(
+            f"ControlNet engine {self.engine.engine_path} has no conditioning_scale input "
+            f"(scalar inputs: {scalars}); rebuild it"
+        )
+
     def _resolve_output_shapes(self, batch_size: int, latent_height: int, latent_width: int) -> Dict[str, Tuple[int, ...]]:
         """Optimized shape resolution using pre-computed configurations"""
         cache_key = (batch_size, latent_height, latent_width)
@@ -89,7 +121,7 @@ class ControlNetModelEngine:
             "timestep": timestep,
             "encoder_hidden_states": encoder_hidden_states,
             "controlnet_cond": controlnet_cond,
-            "conditioning_scale": torch.tensor(conditioning_scale, dtype=torch.float32, device=sample.device)
+            self._scale_input: torch.tensor(conditioning_scale, dtype=torch.float32, device=sample.device)
         }
         
         if text_embeds is not None:

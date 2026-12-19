@@ -105,7 +105,8 @@ class EngineManager:
                        ipadapter_tokens: Optional[int] = None,
                        controlnet_model_id: Optional[str] = None,
                        is_faceid: Optional[bool] = None,
-                       use_cached_attn: bool = False
+                       use_cached_attn: bool = False,
+                       use_controlnet: bool = False,
                        ) -> Path:
         """
         Generate engine path using wrapper.py's current logic.
@@ -148,6 +149,9 @@ class EngineManager:
 
             if engine_type == EngineType.UNET:
                 prefix += f"--use_cached_attn-{use_cached_attn}"
+                # ControlNet inputs are part of the UNet engine's signature
+                if use_controlnet:
+                    prefix += "--controlnet"
             
             prefix += f"--mode-{mode}"
             
@@ -276,6 +280,15 @@ class EngineManager:
     def _set_unet_metadata(self, loaded_engine, kwargs: Dict) -> None:
         """Set metadata on UNet engine for runtime use."""
         setattr(loaded_engine, 'use_control', kwargs.get('use_controlnet_trt', False))
+        if kwargs.get('use_controlnet_trt', False):
+            trt_engine = loaded_engine.engine.engine
+            names = {trt_engine.get_tensor_name(i) for i in range(trt_engine.num_io_tensors)}
+            if "input_control_middle" not in names:
+                # Engine.infer would drop every ControlNet residual without error.
+                raise RuntimeError(
+                    f"UNet engine {loaded_engine.engine.engine_path} has no ControlNet inputs; "
+                    "delete it to rebuild with ControlNet support"
+                )
         setattr(loaded_engine, 'use_ipadapter', kwargs.get('use_ipadapter_trt', False))
         
         if kwargs.get('use_controlnet_trt', False):
