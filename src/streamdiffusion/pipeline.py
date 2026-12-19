@@ -334,6 +334,8 @@ class StreamDiffusion:
         self.current_seed = seed
         # initialize x_t_latent (it can be any random tensor)
         if self.denoising_steps_num > 1:
+            # Zeros decode to a flat brown frame: fill from the first real frame.
+            self._prime_latent_buffer = True
             self.x_t_latent_buffer = torch.zeros(
                 (
                     (self.denoising_steps_num - 1) * self.frame_bff_size,
@@ -884,8 +886,35 @@ class StreamDiffusion:
         img_latent = img_latent * self.vae.config.scaling_factor
         
         x_t_latent = self.add_noise(img_latent, self.init_noise[0], 0)
+
+        if getattr(self, "_prime_latent_buffer", False):
+            self._prime_latent_buffer = False
+            self._fill_latent_buffer(img_latent)
         
         return x_t_latent
+
+    def reset_latent_buffer(self) -> None:
+        """Refill the denoising batch from the next input frame.
+
+        With a denoising batch, each output finishes a latent that earlier frames
+        started, so a new stream would show the previous stream's last frames
+        (or, after a t_index_list length change, zeros: flat brown) for
+        len(t_index_list) - 1 outputs. Call this when the input changes source.
+        """
+        self._prime_latent_buffer = True
+
+    def _fill_latent_buffer(self, img_latent: torch.Tensor) -> None:
+        """Each later denoising stage starts from this frame, noised to its timestep."""
+        if self.x_t_latent_buffer is None or self.denoising_steps_num <= 1:
+            return
+        if not (self.use_denoising_batch and isinstance(self.scheduler, LCMScheduler)):
+            return
+        stages = self.denoising_steps_num - 1
+        latents = img_latent.to(dtype=self.dtype).repeat(stages, 1, 1, 1)
+        buffer = self.alpha_prod_t_sqrt[self.frame_bff_size:] * latents
+        if self.do_add_noise:
+            buffer = buffer + self.beta_prod_t_sqrt[self.frame_bff_size:] * self.init_noise[self.frame_bff_size:]
+        self.x_t_latent_buffer = buffer.to(dtype=self.x_t_latent_buffer.dtype)
 
     def decode_image(self, x_0_pred_out: torch.Tensor) -> torch.Tensor:
         
