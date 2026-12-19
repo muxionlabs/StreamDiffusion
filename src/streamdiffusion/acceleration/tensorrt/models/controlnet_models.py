@@ -37,7 +37,10 @@ class ControlNetTRT(BaseModel):
             "sample",
             "timestep",
             "encoder_hidden_states",
-            "controlnet_cond"
+            "controlnet_cond",
+            # A graph input whether or not it is named: unnamed, it becomes
+            # onnx::Cast_4 and the runtime's conditioning_scale never reaches it.
+            "conditioning_scale",
         ]
         
     def get_output_names(self) -> List[str]:
@@ -100,6 +103,7 @@ class ControlNetTRT(BaseModel):
                 (batch_size, self.conditioning_channels, opt_ctrl_h, opt_ctrl_w),
                 (max_batch, self.conditioning_channels, max_ctrl_h, max_ctrl_w),
             ],
+            "conditioning_scale": [(), (), ()],
         }
         
         return profile
@@ -117,7 +121,8 @@ class ControlNetTRT(BaseModel):
             torch.randn(batch_size, 77, self.embedding_dim, 
                        dtype=dtype, device=self.device),
             torch.randn(batch_size, self.conditioning_channels, image_height, image_width, 
-                       dtype=dtype, device=self.device)
+                       dtype=dtype, device=self.device),
+            torch.tensor(1.0, dtype=torch.float32, device=self.device),  # conditioning_scale
         )
 
 
